@@ -1,0 +1,65 @@
+name: Ponte
+on:
+  push:
+    paths: ['bridge/**', 'package.json', 'agentdeck*', '.github/workflows/ponte.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  teste:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - run: npm test
+      # Instala de verdade, com uma sessão falsa cujo pid é o do próprio shell, e remove.
+      - name: Instalação (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$HOME/.claude/sessions" | Out-Null
+          @{ pid = $PID; sessionId = 'ci'; cwd = 'C:\proj\loja'; name = 'CI'; status = 'busy'; startedAt = 1 } | ConvertTo-Json | Set-Content "$HOME/.claude/sessions/$PID.json"
+          ./agentdeck install
+          if ($LASTEXITCODE) { Get-Content "$HOME/.agentdeck-esp32/agentdeck-esp32.log"; exit 1 }
+          $out = (./agentdeck status) -join "`n"; $out
+          if ($out -notmatch 'loja') { throw 'sessão não apareceu' }
+          ./agentdeck install
+          # O comando gravado na configuração precisa funcionar nos dois terminais do Windows.
+          New-Item -ItemType Directory -Force "$HOME/.codex" | Out-Null
+          ./agentdeck connect codex
+          if ($LASTEXITCODE) { exit 1 }
+          $hook = (Get-Content "$HOME/.codex/hooks.json" | ConvertFrom-Json).hooks.Stop[0].hooks[0].command; $hook
+          $env:CI_EVENT = '{"session_id":"h1","cwd":"C:/proj/pelo-ps","hook_event_name":"Stop"}'
+          $env:CI_EVENT | powershell -NoProfile -Command $hook
+          $env:CI_EVENT.Replace('h1', 'h2').Replace('pelo-ps', 'pelo-cmd') | cmd /c $hook
+          $out = (./agentdeck status) -join "`n"; $out
+          if ($out -notmatch 'pelo-ps' -or $out -notmatch 'pelo-cmd') { throw 'aviso não chegou' }
+          ./agentdeck uninstall
+          if (Select-String -Quiet 'hook.mjs' "$HOME/.codex/hooks.json") { throw 'hook ficou para trás' }
+          ./agentdeck status
+          if (-not $LASTEXITCODE) { throw 'ainda rodando depois de remover' }
+          exit 0
+      - name: Instalação (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"; sleep 2
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.claude/sessions
+          echo "{\"pid\":$$,\"sessionId\":\"ci\",\"cwd\":\"/proj/loja\",\"name\":\"CI\",\"status\":\"busy\",\"startedAt\":1}" > ~/.claude/sessions/$$.json
+          ./agentdeck install || { journalctl --user -u agentdeck-esp32 --no-pager | tail -20; exit 1; }
+          ./agentdeck status | tee /tmp/s; grep -q loja /tmp/s
+          ./agentdeck install
+          mkdir -p ~/.codex; ./agentdeck connect codex
+          # O shell fica vivo como "dono" da sessão enquanto o aviso roda.
+          echo '{"session_id":"h1","cwd":"/proj/pelo-hook","hook_event_name":"Stop"}' | sh -c "$(jq -r '.hooks.Stop[0].hooks[0].command' ~/.codex/hooks.json)"
+          ./agentdeck status | tee /tmp/s; grep -q pelo-hook /tmp/s
+          ./agentdeck uninstall
+          ! grep -q hook.mjs ~/.codex/hooks.json
+          ! ./agentdeck status

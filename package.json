@@ -1,0 +1,17 @@
+{
+  "name": "agentdeck-esp32",
+  "version": "1.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Um bichinho por sessão de IA no terminal, numa telinha ESP32-S3",
+  "bin": {
+    "agentdeck": "bridge/cli.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test bridge/test/bridge.test.mjs bridge/test/platform.test.mjs bridge/test/agents.test.mjs"
+  },
+  "license": "MIT"
+}
